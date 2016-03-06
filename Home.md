@@ -1,1 +1,7 @@
-Welcome to the ItChat wiki!
+##ItChat
+
+Command line talks through Wechat.
+
+ItChat是一个个人微信号的机器人，可以实现投票、签到、发布消息、自动通过好友申请等各类操作。在普通的微信机器人上增加了每个好友的识别，本地存储互动数据等功能。该机器人各模块与插件有着明确的模块化，易于扩展功能编写自己的插件。
+
+顺带的，如果把ItChat.py文件中的ROBOT改为False，该程序也可以当命令行的微信聊天软件使用。
