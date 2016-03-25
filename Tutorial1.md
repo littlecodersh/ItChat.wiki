@@ -149,6 +149,7 @@ url = 'https://www.baidu.com'
 data = { 'wd': 'python', }
 r = session.get(url = url, data = json.dumps(data))
 with open('baidu.htm') as f: f.write(r.content)
+# 以上代码与下面的代码不连续
 ```
 
 如果想要更多的了解这个包，可以浏览[requests快速入门](http://blog.csdn.net/iloveyin/article/details/21444613)。
@@ -166,6 +167,7 @@ with open('baidu.htm') as f: f.write(r.content)
 我们需要模拟的地址为：https://login.weixin.qq.com/jslogin?appid=wx782c26e4c19acffb&redirect_uri=https%3A%2F%2Fwx.qq.com%2Fcgi-bin%2Fmmwebwx-bin%2Fwebwxnewloginpage&fun=new&lang=en_US&_=1453725386008 ，所以我们模拟的代码如下：
 
 ```python
+#coding=utf8
 import time, requests
 session = requests.Session()
 url = 'https://login.weixin.qq.com/jslogin'
@@ -177,7 +179,7 @@ params = {
     '_': int(time.time()),
     }
 r = session.get(url, params = params)
-print r.text
+print('Content: %s'%r.text)
 ```
 
 当然，将模拟的地址全部写在url里面效果完全一样。
@@ -195,7 +197,7 @@ regx = r'window.QRLogin.code = (\d+); window.QRLogin.uuid = "(\S+?)";'
 # 我们可以看到返回的量是上述的格式，括号内的内容被提取了出来
 data = re.search(regx, r.text)
 if data and data.group(1) == '200': uuid = data.group(2)
-print uuid
+print('uuid: %s'%uuid)
 ```
 
 如果没能成功获取到uuid可以尝试再运行一次。
@@ -209,8 +211,16 @@ print uuid
 ```python
 # 上接上一段程序
 url = 'https://login.weixin.qq.com/qrcode/' + uuid
-r = self.s.get(url, stream = True)
+r = session.get(url, stream = True)
 with open('QRCode.jpg', 'wb') as f: f.write(r.content)
+# 现在你可以在你存储代码的位置发现一张存下来的图片，用下面的代码打开它
+import platform, os, subprocess
+if platform.system() == 'Darwin':
+    subprocess.call(['open', 'QRCode.jpg'])
+elif platform.system() == 'Linux':
+    subprocess.call(['xdg-open', 'QRCode.jpg'])
+else:
+    os.startfile('QR.jpg')
 ```
 
 由于我们需要获取图像，所以需要以二进制数据流的形式获取服务器返回的数据包，所以增加`stream = True`。
@@ -225,26 +235,68 @@ with open('QRCode.jpg', 'wb') as f: f.write(r.content)
 
 ```python
 # 上接上一段代码
+import time
+
 while 1:
     url = 'https://login.weixin.qq.com/cgi-bin/mmwebwx-bin/login'
     # 这里演示一下不使用自带的urlencode
-    params = 'tip=1&uuid=%s&_=%s'%(self.uuid, int(time.time()))
-    r = session.get(url, params = payloads)
+    params = 'tip=1&uuid=%s&_=%s'%(uuid, int(time.time()))
+    r = session.get(url, params = params)
     regx = r'window.code=(\d+)'
     data = re.search(regx, r.text)
     if not data: continue
     if data.group(1) == '200':
+        # 下面一段是为了之后获取登录信息做准备
+        uriRegex = r'window.redirect_uri="(\S+)";'
+        redirectUri = re.search(uriRegex, r.text).group(1)
+        r = session.get(redirectUri, allow_redirects=False)
+        redirectUri = redirectUri[:redirectUri.rfind('/')]
+        baseRequestText = r.text
         break
     elif data.group(1) == '201':
         print('You have scanned the QRCode')
+        time.sleep(1)
     elif data.group(1) == '408':
-        print('QRCode should be renewed')
-    print('Login successfully')
+        raise Exception('QRCode should be renewed')
+print('Login successfully')
 ```
 
-当你看到Login successfully时，说明至此我们已经成功从零开始，通过抓包分析，用python成功模拟了python登陆。
+当你看到**Login successfully**时，说明至此我们已经成功从零开始，通过抓包分析，用python成功模拟了python登陆。
+
+不过是不是看上去没有什么反馈呢？那是因为我们还没有模拟会产生反馈的包，但其实差的只是研究发文字、发图片什么的包了。
+
+为了体现我们已经登陆了，加上后面这段代码就可以看到登陆的账号信息：
+
+```python
+# 上接上一段代码
+import xml.dom.minidom
+def get_login_info(s):
+    baseRequest = {}
+    for node in xml.dom.minidom.parseString(s).documentElement.childNodes:
+        if node.nodeName == 'skey':
+            baseRequest['Skey'] = node.childNodes[0].data.encode('utf8')
+        elif node.nodeName == 'wxsid':
+            baseRequest['Sid'] = node.childNodes[0].data.encode('utf8')
+        elif node.nodeName == 'wxuin':
+            baseRequest['Uin'] = node.childNodes[0].data.encode('utf8')
+        elif node.nodeName == 'pass_ticket':
+            baseRequest['DeviceID'] = node.childNodes[0].data.encode('utf8')
+    return baseRequest
+baseRequest = get_login_info(baseRequestText)
+
+url = '%s/webwxinit?r=%s' % (redirectUri, int(time.time()))
+data = {
+    'BaseRequest': baseRequest,
+}
+headers = { 'ContentType': 'application/json; charset=UTF-8' }
+r = session.post(url, data = json.dumps(data), headers = headers)
+dic = json.loads(r.content.decode('utf-8', 'replace'))
+
+print('Log in as %s'%dic['User']['NickName'])
+```
 
 这里做一个简单的小结：
+* 模拟数据包总体而言是以寻找未知的必须数据为线索，辅助一些技巧，串联起整个过程。
 * 首先需要用python初始化一个session，否则登录过程的存储将会比较麻烦。
 * 模拟数据包的时候首先区分get与post请求，对应session的get与post方法。
 * get的数据为url后半部分的内容，post是数据包最后一部分的内容。
@@ -261,6 +313,9 @@ while 1:
 * requests包的使用通过搜索引擎即可，特殊的功能建议直接阅读源码。
 
 那么做一个小练习好了，测试一下学到的东西：读取命令行的输入并发送给自己。（这部分的源码放在了文末）
+* 在分析包的过程中记得抓好位置的必要数据这个线索，练习之前提到过的一些技巧。
+* 把大的过程拆分成一个一个小的任务可能会让分析简单很多。
+* 如果发现登录过程意料之外的断了，分析不出原因，可以尝试多抓几次包再比较分析。
 
 ##具体运用时可能遇到的难点
 
